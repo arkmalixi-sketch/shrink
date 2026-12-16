@@ -18,3 +18,7 @@ all output sizes before reporting success.
 Unsigned development builds may be blocked by Windows or macOS security.
 Only run software obtained from a trusted source; don't disable OS security.
 See Third-party-notices for the media engine's licensing and source details.
+
+The runtime-inventory.json file lists staged runtime files, hashes, build
+component versions and collected notices. It is a review aid, not a
+certification of third-party licensing compliance.

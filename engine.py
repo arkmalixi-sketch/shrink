@@ -1,4 +1,4 @@
-"""Offline video compression; only verified, playable-size MP4 outputs are published."""
+"""Offline media compression; only verified MP4 and M4A outputs are published."""
 from __future__ import annotations
 import json, math, os, shutil, subprocess, sys, tempfile, threading
 from dataclasses import dataclass
@@ -11,11 +11,13 @@ class ProcessingError(RuntimeError): pass
 class Cancelled(ProcessingError): pass
 
 @dataclass(frozen=True)
-class Video:
+class Media:
     duration: float
     size: int
     bitrate: int
     audio: bool
+    video: bool = True
+    channels: int = 0
 
 
 def tool(name: str) -> str:
@@ -50,15 +52,18 @@ def run(args: list[str], cancel: threading.Event) -> str:
     return out.decode('utf-8', 'replace')
 
 
-def probe(path: Path, cancel: threading.Event) -> Video:
+def probe(path: Path, cancel: threading.Event) -> Media:
     raw = run([tool('ffprobe'), '-v', 'error', '-show_format', '-show_streams', '-of', 'json', str(path)], cancel)
     try:
         data = json.loads(raw); fmt = data['format']; streams = data['streams']
         duration = float(fmt['duration']); size = path.stat().st_size
-        if not math.isfinite(duration) or duration <= 0 or not any(s['codec_type'] == 'video' and not s.get('disposition', {}).get('attached_pic', 0) for s in streams):
-            raise ValueError('No playable video stream')
-        return Video(duration, size, int(size * 8 / duration), any(s['codec_type'] == 'audio' for s in streams))
-    except (KeyError, ValueError, TypeError) as e: raise ProcessingError('Could not determine video duration or video stream.') from e
+        video = any(s['codec_type'] == 'video' and not s.get('disposition', {}).get('attached_pic', 0) for s in streams)
+        audio = next((s for s in streams if s['codec_type'] == 'audio'), None)
+        if not math.isfinite(duration) or duration <= 0 or not (video or audio):
+            raise ValueError('No playable media stream')
+        return Media(duration, size, int(size * 8 / duration), audio is not None,
+                     video, int(audio.get('channels', 0)) if audio else 0)
+    except (KeyError, ValueError, TypeError) as e: raise ProcessingError('Could not determine audio or video duration or streams.') from e
 
 
 def video_budget(limit: int, duration: float, audio: bool, factor: float=.92) -> tuple[int,int]:
@@ -68,7 +73,7 @@ def video_budget(limit: int, duration: float, audio: bool, factor: float=.92) ->
 
 
 def encode(source: Path, target: Path, start: float, duration: float, limit: int,
-           info: Video, scratch: Path, cancel: threading.Event,
+           info: Media, scratch: Path, cancel: threading.Event,
            report: Callable[[str],None]) -> None:
     bitrate, audio_rate = video_budget(limit, duration, info.audio)
     bitrate = min(bitrate, max(150_000, info.bitrate))
@@ -87,7 +92,8 @@ def encode(source: Path, target: Path, start: float, duration: float, limit: int
         run(common+['-pass','2']+audio+['-movflags','+faststart',str(target)],cancel)
         actual = target.stat().st_size
         if 0 < actual <= limit:
-            probe(target,cancel)
+            if not probe(target,cancel).video:
+                raise ProcessingError('Encoded file is missing its video stream.')
             return
         target.unlink(missing_ok=True)
         bitrate = int(bitrate * min(.85, limit / max(actual,1) * .90))
@@ -95,25 +101,64 @@ def encode(source: Path, target: Path, start: float, duration: float, limit: int
     raise ProcessingError('Could not fit this clip under the target. Choose Split or a larger limit.')
 
 
+
+def audio_max_rate(info: Media) -> int:
+    return 128_000 if info.channels == 1 else 192_000
+
+
+def encode_audio(source: Path, target: Path, start: float, duration: float,
+                 limit: int, info: Media, cancel: threading.Event,
+                 report: Callable[[str], None]) -> None:
+    # AAC-LC is part of the bundled FFmpeg build and needs no extra codec.
+    # The output is a lossy listening copy, never a replacement for a WAV master.
+    rate = min(audio_max_rate(info), int(limit * 8 * .88 / duration))
+    channels = max(1, min(2, info.channels or 2))
+    for attempt in range(5):
+        if rate < 16_000:
+            break
+        report(f'Encoding audio (attempt {attempt + 1})')
+        run([tool('ffmpeg'), '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+             '-ss', f'{start:.6f}', '-i', str(source), '-t', f'{duration:.6f}',
+             '-map', '0:a:0', '-map_metadata', '-1', '-map_chapters', '-1',
+             '-vn', '-sn', '-dn', '-c:a', 'aac', '-profile:a', 'aac_low',
+             '-ac', str(channels), '-ar', '48000', '-b:a', str(rate),
+             '-movflags', '+faststart', str(target)], cancel)
+        actual = target.stat().st_size
+        if 0 < actual <= limit:
+            result = probe(target, cancel)
+            if not result.audio or result.video:
+                raise ProcessingError('Encoded file is missing its audio-only stream.')
+            return
+        target.unlink(missing_ok=True)
+        rate = int(rate * min(.85, limit / max(actual, 1) * .9))
+    raise ProcessingError('Could not fit this audio under the target. Choose Split or a larger limit.')
+
+
 def process(source: Path, output: Path, target_mb: float=DEFAULT_MB, mode: str='Smart',
             cancel: threading.Event | None=None, report: Callable[[str],None]=lambda _:None) -> list[Path]:
     cancel = cancel or threading.Event()
     source = source.resolve(); output = output.resolve()
-    if not source.is_file(): raise ProcessingError('Choose a video file.')
+    if not source.is_file(): raise ProcessingError('Choose an audio or video file.')
     if not math.isfinite(target_mb) or not .1 <= target_mb <= 1000: raise ProcessingError('Enter a target between 0.1 and 1000 MB.')
     if mode not in ('Smart','Compress','Split'): raise ProcessingError('Unknown mode.')
     limit = int(target_mb*1_000_000)
-    report('Analyzing video…'); info = probe(source,cancel)
+    report('Analyzing media…'); info = probe(source,cancel)
     output.mkdir(parents=True,exist_ok=True)
     # Each job gets its own unique directory; no original or prior output is overwritten.
     folder = Path(tempfile.mkdtemp(prefix='Shrink-',dir=output))
     results=[]
     try:
-        single_rate,_ = video_budget(limit, info.duration, info.audio)
-        split = mode == 'Split' or (mode == 'Smart' and info.size > limit and single_rate < 550_000)
-        # Split based on a conservative output bitrate. Re-encode at exact boundaries,
-        # rather than creating broken binary chunks or relying on input keyframes.
-        desired = max(550_000,min(info.bitrate,3_000_000))
+        if info.video:
+            single_rate, _ = video_budget(limit, info.duration, info.audio)
+            minimum = 550_000
+            desired = max(minimum, min(info.bitrate, 3_000_000))
+        else:
+            single_rate = int(limit * 8 * .88 / info.duration)
+            minimum = 64_000
+            desired = audio_max_rate(info)
+        split = mode == 'Split' or (mode == 'Smart' and info.size > limit and single_rate < minimum)
+        # Re-encode at exact boundaries instead of creating broken binary chunks.
+        extension = '.mp4' if info.video else '.m4a'
         parts = max(1, math.ceil(info.duration * desired / (limit*8*.85))) if split else 1
         if parts > 500: raise ProcessingError('More than 500 clips would be needed; increase the target size.')
         with tempfile.TemporaryDirectory(prefix='shrink-work-') as temp:
@@ -121,10 +166,14 @@ def process(source: Path, output: Path, target_mb: float=DEFAULT_MB, mode: str='
             for i in range(parts):
                 if cancel.is_set(): raise Cancelled('Cancelled.')
                 start=info.duration*i/parts; end=info.duration*(i+1)/parts
-                name=f'{source.stem}_part_{i+1:03}.mp4' if parts>1 else f'{source.stem}_shrink.mp4'
+                name=f'{source.stem}_part_{i+1:03}{extension}' if parts>1 else f'{source.stem}_shrink{extension}'
                 report(f'Clip {i+1} of {parts}')
                 dest=folder/name
-                encode(source,dest,start,end-start,limit,info,scratch,cancel,lambda msg: report(f'Clip {i+1}/{parts} · {msg}'))
+                progress = lambda msg: report(f'Clip {i+1}/{parts} · {msg}')
+                if info.video:
+                    encode(source,dest,start,end-start,limit,info,scratch,cancel,progress)
+                else:
+                    encode_audio(source,dest,start,end-start,limit,info,cancel,progress)
                 results.append(dest)
         if not all(0 < p.stat().st_size <= limit for p in results): raise ProcessingError('Output size verification failed.')
         return results

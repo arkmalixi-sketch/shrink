@@ -1,7 +1,12 @@
 import tempfile, unittest, subprocess, threading
 from pathlib import Path
-from engine import process, probe, tool, Cancelled, ProcessingError
+from engine import process, probe, tool, Cancelled, ProcessingError, video_budget
 class EngineTest(unittest.TestCase):
+    def test_bitrate_budget(self):
+        video, audio = video_budget(19_500_000, 120, True)
+        self.assertGreater(video, 0)
+        self.assertGreater(audio, 0)
+        self.assertLess(video + audio, 19_500_000 * 8 / 120)
     def test_compression_split_and_cancel(self):
         with tempfile.TemporaryDirectory() as d:
             base=Path(d); src=base/'test input.mp4'; out=base/'out'

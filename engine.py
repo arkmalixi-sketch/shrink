@@ -25,6 +25,7 @@ def tool(name: str) -> str:
     for root in roots:
         for candidate in (root / 'bin' / (name + suffix), root / (name + suffix)):
             if candidate.is_file(): return str(candidate)
+    if getattr(sys, 'frozen', False): raise ProcessingError(f'Bundled {name} is missing. Re-extract the complete package.')
     found = shutil.which(name)
     if not found: raise ProcessingError(f'{name} not found. Use a complete portable package or put {name}{suffix} in the bin folder.')
     return found

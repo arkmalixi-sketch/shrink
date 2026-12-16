@@ -1,0 +1,30 @@
+"""Exercise the actual packaged GUI and bundled media tools; no user data."""
+import json, tempfile, threading, traceback
+from pathlib import Path
+from engine import tool, run, process, probe
+def self_test(report: Path):
+    result={'passed':False}
+    try:
+        from app import App, TkinterDnD
+        if not TkinterDnD: raise RuntimeError('Drag-and-drop dependency missing')
+        root=TkinterDnD.Tk()
+        try:
+            App(root); root.update_idletasks(); root.update()
+        finally: root.destroy()
+        cancel=threading.Event()
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d); src=base/'input video.mp4'
+            run([tool('ffmpeg'),'-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate=24','-f','lavfi','-i','sine=frequency=440','-t','6','-c:v','libx264','-preset','ultrafast','-crf','15','-c:a','aac',str(src)],cancel)
+            before=src.read_bytes()
+            one=process(src,base/'out',.35,'Compress',cancel)
+            many=process(src,base/'out',.2,'Split',cancel)
+            assert len(one)==1 and len(many)>1
+            assert all(0<p.stat().st_size<=350000 for p in one)
+            assert all(0<p.stat().st_size<=200000 for p in many)
+            assert abs(sum(probe(p,cancel).duration for p in many)-6)<.5
+            assert before==src.read_bytes()
+            result.update(passed=True,single_bytes=one[0].stat().st_size,split_bytes=[p.stat().st_size for p in many],ffmpeg=tool('ffmpeg'),ffprobe=tool('ffprobe'))
+    except BaseException:
+        result['error']=traceback.format_exc()
+    report.write_text(json.dumps(result,indent=2),encoding='utf-8')
+    return 0 if result['passed'] else 1

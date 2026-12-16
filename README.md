@@ -2,7 +2,7 @@
 
 **Small files. Big moments.**
 
-Local-first desktop video compression and splitting for Discord and other size-limited services. Development preview v0.1.0. No network calls, accounts, uploads, or background services.
+Local-first desktop video compression and splitting for Discord and other size-limited services. Development preview v0.2.0-dev. No network calls, accounts, uploads, or background services.
 
 ## Features
 - Browse or drag in a video (drag-and-drop requires tkinterdnd2).
@@ -20,6 +20,10 @@ python -m pip install -r requirements-build.txt
 python app.py
 python -m unittest discover -s tests -v
 ```
+
+## Automated portable development builds
+
+The [Portable development builds](https://github.com/arkmalixi-sketch/shrink/actions/workflows/portable.yml) workflow builds Windows x64, macOS Apple Silicon and macOS Intel packages. It builds FFmpeg and x264 from pinned source, retains source archives and build notices, packages the Python/Tk runtime and verifies the extracted application with its bundled media tools and a synthetic clip. Successful jobs upload temporary ZIP artifacts (GitHub login may be required). These are development builds, not a public release. Real clean-machine and signing checks plus a license review remain required before publishing Releases.
 
 ## Portable release packages (maintainers)
 

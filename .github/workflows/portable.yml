@@ -1,0 +1,98 @@
+name: Portable development builds
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app.py'
+      - 'engine.py'
+      - 'portable_self_test.py'
+      - 'build_portable.py'
+      - 'requirements-build.txt'
+      - 'scripts/**'
+      - '.github/workflows/portable.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+          - os: macos-15
+            name: macos-arm64
+          - os: macos-15-intel
+            name: macos-intel
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git make curl tar xz gnupg
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-nasm
+      - if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: bash scripts/build_media.sh
+      - if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          brew install nasm pkgconf gnupg
+          bash scripts/build_media.sh
+      - name: Install developer-only packaging dependencies
+        run: python -m pip install -r requirements-build.txt
+      - name: Package complete offline app
+        run: python build_portable.py --ffmpeg-dir .media-build/prefix/bin --notices-dir .media-build/notices
+      - name: Test extracted portable Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem release/*.zip | Select-Object -First 1
+          Expand-Archive $zip.FullName -DestinationPath extracted
+          $exe = (Resolve-Path extracted/Shrink/Shrink.exe).Path
+          $report = Join-Path $pwd 'self-test.json'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $p = Start-Process -FilePath $exe -ArgumentList @('--self-test', ('"' + $report + '"')) -Wait -PassThru
+          Get-Content $report
+          if ($p.ExitCode -ne 0 -or -not (Get-Content $report -Raw | ConvertFrom-Json).passed) { throw 'Portable self-test failed' }
+      - name: Test extracted portable macOS app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir extracted
+          ditto -x -k release/*.zip extracted
+          /usr/bin/env PATH=/usr/bin:/bin:/usr/sbin:/sbin extracted/Shrink.app/Contents/MacOS/Shrink --self-test "$PWD/self-test.json"
+          cat self-test.json
+      - name: Upload verified development ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shrink-${{ matrix.name }}-preview
+          path: |
+            release/*.zip
+            self-test.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics-${{ matrix.name }}
+          path: |
+            .media-build/notices/*.log
+            .media-build/notices/*config.mak
+            .media-build/notices/*dependencies.txt
+            self-test.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7

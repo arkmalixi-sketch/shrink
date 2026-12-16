@@ -89,5 +89,13 @@ class App:
         if self.busy:self.root.after(200,self.wait_close)
         else:self.root.destroy()
 
+def launch():
+    if len(sys.argv)==3 and sys.argv[1]=='--self-test':
+        from portable_self_test import self_test
+        return self_test(Path(sys.argv[2]))
+    root=TkinterDnD.Tk() if TkinterDnD else tk.Tk()
+    App(root); root.mainloop()
+    return 0
+
 if __name__=='__main__':
-    root=TkinterDnD.Tk() if TkinterDnD else tk.Tk(); App(root); root.mainloop()
+    sys.exit(launch())

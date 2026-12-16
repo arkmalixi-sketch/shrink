@@ -6,3 +6,6 @@ build/
 dist/
 *.spec
 bin/
+
+.media-build/
+self-test.json

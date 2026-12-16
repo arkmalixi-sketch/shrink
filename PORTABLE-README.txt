@@ -1,4 +1,4 @@
-Shrink by arky — v0.1 development preview
+Shrink by arky — v0.2 development preview
 
 Extract the entire ZIP to a normal folder, then launch Shrink.exe inside
 Shrink (Windows) or Shrink.app (macOS). Do not run from inside the ZIP.

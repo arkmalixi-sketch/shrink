@@ -1,0 +1,35 @@
+name: Prepare preview release draft
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: ID of a successful Portable development builds run
+        required: true
+        type: string
+      release_tag:
+        description: Unique preview tag
+        required: true
+        type: string
+        default: v0.2.0-preview.1
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: shrink-release-draft
+  cancel-in-progress: false
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify artifacts and create unpublished prerelease draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: python scripts/prepare_release.py

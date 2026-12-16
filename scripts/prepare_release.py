@@ -83,7 +83,7 @@ def main():
         folder = Path("downloaded") / platform
         gh("run", "download", run_id, "--repo", repo,
            "--name", f"Shrink-{platform}-preview", "--dir", str(folder))
-        zips = list(folder.glob("*.zip"))
+        zips = list(folder.rglob("*.zip"))
         if len(zips) != 1:
             raise ValueError(f"{name}: expected exactly one portable ZIP")
         check_package(zips[0], folder / "self-test.json", platform)

@@ -8,7 +8,7 @@ on:
       - 'portable_self_test.py'
       - 'build_portable.py'
       - 'requirements-build.txt'
-      - 'scripts/**'
+      - 'scripts/build_media.sh'
       - '.github/workflows/portable.yml'
   workflow_dispatch:
 permissions:

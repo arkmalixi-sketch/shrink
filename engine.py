@@ -94,6 +94,8 @@ def probe(path: Path, cancel: threading.Event) -> Media:
                 or not video and bool(audio) and suffix == '.mp3' and 'mp3' in formats)
         return Media(duration, size, int(size * 8 / duration), audio is not None,
                      bool(video), int(audio.get('channels', 0)) if audio else 0,
+                     width=int(video.get('width', 0)) if video else 0,
+                     height=int(video.get('height', 0)) if video else 0,
                      compatible_copy=bool(copy))
     except (KeyError, ValueError, TypeError) as e:
         raise ProcessingError('Could not recognize a supported audio, video, JPEG or PNG file.') from e
@@ -219,47 +221,91 @@ def encode_image(source: Path, target: Path, limit: int, info: Media,
     raise ProcessingError('Could not fit this image under the target. Choose a larger size.')
 
 
+
+@dataclass(frozen=True)
+class JobPlan:
+    kind: str
+    parts: int
+    extension: str = ''
+
+
+def target_limit(target_mb: float) -> int:
+    if not math.isfinite(target_mb) or not .1 <= target_mb <= 1000:
+        raise ProcessingError('Enter a target between 0.1 and 1000 MB.')
+    return int(target_mb * 1_000_000)
+
+
+def plan_media(info: Media, target_mb: float, mode: str) -> JobPlan:
+    limit = target_limit(target_mb)
+    if mode not in ('Smart', 'Compress', 'Split'):
+        raise ProcessingError('Unknown mode.')
+    if info.image and mode == 'Split':
+        raise ProcessingError('Images cannot be split. Choose Smart or Compress.')
+    if info.compatible_copy and info.size <= limit and (mode == 'Smart' or info.image):
+        return JobPlan('copy', 1)
+    if info.image:
+        return JobPlan('image', 1, '.jpg' if info.image == 'jpeg' else '.png')
+    if info.video:
+        single_rate, _ = video_budget(limit, info.duration, info.audio)
+        minimum = 550_000
+        desired = max(minimum, min(info.bitrate, 3_000_000))
+    else:
+        single_rate = int(limit * 8 * .88 / info.duration)
+        minimum = 64_000
+        desired = audio_max_rate(info)
+    split = mode == 'Split' or (mode == 'Smart' and info.size > limit and single_rate < minimum)
+    parts = max(1, math.ceil(info.duration * desired / (limit * 8 * .85))) if split else 1
+    if parts > 500:
+        raise ProcessingError('More than 500 clips would be needed; increase the target size.')
+    return JobPlan('video' if info.video else 'audio', parts, '.mp4' if info.video else '.m4a')
+
+
+def describe_media(info: Media) -> str:
+    kind = f'{info.image.upper()} image' if info.image else ('Video' if info.video else 'Audio')
+    fields = [kind, f'{info.size / 1e6:.2f} MB']
+    if info.width and info.height:
+        fields.append(f'{info.width} × {info.height}')
+    if not info.image:
+        seconds = round(info.duration)
+        fields.append(f'{seconds // 60}:{seconds % 60:02d}')
+    return '  ·  '.join(fields)
+
+
+def describe_plan(plan: JobPlan) -> str:
+    if plan.kind == 'copy':
+        return 'Already under limit — save an unchanged copy.'
+    if plan.kind == 'image':
+        return f'Optimize {plan.extension[1:].upper()} image. Dimensions may decrease.'
+    format_name = plan.extension[1:].upper()
+    if plan.parts > 1:
+        return f'Plan: {plan.parts} sequential {format_name} clips, each within the target if successful.'
+    return f'Plan: one {format_name} file, verified against your target.'
+
 def process(source: Path, output: Path, target_mb: float=DEFAULT_MB, mode: str='Smart',
             cancel: threading.Event | None=None, report: Callable[[str],None]=lambda _:None) -> list[Path]:
     cancel = cancel or threading.Event()
     source = source.resolve(); output = output.resolve()
     if not source.is_file(): raise ProcessingError('Choose an audio, video, JPEG or PNG file.')
-    if not math.isfinite(target_mb) or not .1 <= target_mb <= 1000: raise ProcessingError('Enter a target between 0.1 and 1000 MB.')
-    if mode not in ('Smart','Compress','Split'): raise ProcessingError('Unknown mode.')
-    limit = int(target_mb*1_000_000)
+    limit = target_limit(target_mb)
     report('Analyzing media…'); info = probe(source,cancel)
-    if info.image and mode == 'Split':
-        raise ProcessingError('Images cannot be split into playable clips. Choose Smart or Compress.')
+    plan = plan_media(info, target_mb, mode)
     output.mkdir(parents=True,exist_ok=True)
     # Each job gets its own unique directory; no original or prior output is overwritten.
     folder = Path(tempfile.mkdtemp(prefix='Shrink-',dir=output))
     results=[]
     try:
-        if info.compatible_copy and info.size <= limit and (mode == 'Smart' or info.image):
+        if plan.kind == 'copy':
             if info.image:
                 validate_image(source, cancel)
             report('Already within limit · Copying unchanged')
             dest = folder / f'{source.stem}_ready{source.suffix.lower()}'
             copy_ready(source, dest, limit, cancel)
             return [dest]
-        if info.image:
-            extension = '.jpg' if info.image == 'jpeg' else '.png'
-            dest = folder / f'{source.stem}_shrink{extension}'
+        if plan.kind == 'image':
+            dest = folder / f'{source.stem}_shrink{plan.extension}'
             encode_image(source, dest, limit, info, cancel, report)
             return [dest]
-        if info.video:
-            single_rate, _ = video_budget(limit, info.duration, info.audio)
-            minimum = 550_000
-            desired = max(minimum, min(info.bitrate, 3_000_000))
-        else:
-            single_rate = int(limit * 8 * .88 / info.duration)
-            minimum = 64_000
-            desired = audio_max_rate(info)
-        split = mode == 'Split' or (mode == 'Smart' and info.size > limit and single_rate < minimum)
-        # Re-encode at exact boundaries instead of creating broken binary chunks.
-        extension = '.mp4' if info.video else '.m4a'
-        parts = max(1, math.ceil(info.duration * desired / (limit*8*.85))) if split else 1
-        if parts > 500: raise ProcessingError('More than 500 clips would be needed; increase the target size.')
+        parts, extension = plan.parts, plan.extension
         with tempfile.TemporaryDirectory(prefix='shrink-work-') as temp:
             scratch=Path(temp)
             for i in range(parts):

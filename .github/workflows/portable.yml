@@ -7,8 +7,12 @@ on:
       - 'engine.py'
       - 'portable_self_test.py'
       - 'build_portable.py'
+      - 'runtime_inventory.py'
+      - 'PORTABLE-README.txt'
+      - 'LICENSE'
       - 'requirements-build.txt'
       - 'scripts/build_media.sh'
+      - 'scripts/prepare_release.py'
       - '.github/workflows/portable.yml'
   workflow_dispatch:
 permissions:
@@ -90,6 +94,12 @@ jobs:
           ditto -x -k release/*.zip extracted
           /usr/bin/env PATH=/usr/bin:/bin:/usr/sbin:/sbin extracted/Shrink.app/Contents/MacOS/Shrink --self-test "$PWD/self-test.json"
           cat self-test.json
+      - name: Verify archive contents and runtime inventory
+        env:
+          SHRINK_PLATFORM: ${{ matrix.name }}
+        run: >-
+          python -c "import os; from pathlib import Path; from scripts.prepare_release import check_package;
+          check_package(next(Path('release').glob('*.zip')), Path('self-test.json'), os.environ['SHRINK_PLATFORM'])"
       - name: Upload verified development ZIP
         uses: actions/upload-artifact@v4
         with:

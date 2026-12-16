@@ -10,6 +10,8 @@ Free), and Smart, Compress or Split. Original files are never overwritten.
 Videos export as MP4; audio-only files export as AAC/M4A listening copies.
 JPEG and PNG images stay images. Smart copies compatible files already under
 the target without recompressing.
+Before processing, Shrink shows the detected media type and planned output.
+If a Photos video arrives as a JPEG, export the original video to Finder first.
 The output is placed in a new Shrink-... directory. The program verifies
 all output sizes before reporting success.
 

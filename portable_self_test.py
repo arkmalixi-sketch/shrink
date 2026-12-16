@@ -1,5 +1,5 @@
 """Exercise the actual packaged GUI and bundled media tools; no user data."""
-import json, tempfile, threading, traceback
+import json, tempfile, threading, traceback, time
 from pathlib import Path
 from engine import tool, run, process, probe
 def self_test(report: Path):
@@ -7,10 +7,6 @@ def self_test(report: Path):
     try:
         from app import App, TkinterDnD
         if not TkinterDnD: raise RuntimeError('Drag-and-drop dependency missing')
-        root=TkinterDnD.Tk()
-        try:
-            App(root); root.update_idletasks(); root.update()
-        finally: root.destroy()
         cancel=threading.Event()
         with tempfile.TemporaryDirectory() as d:
             base=Path(d); src=base/'input video.mp4'
@@ -36,6 +32,34 @@ def self_test(report: Path):
             assert before_audio==wav.read_bytes()
             jpeg=base/'still image.jpeg'
             run([tool('ffmpeg'),'-v','error','-f','lavfi','-i','testsrc2=size=640x480','-frames:v','1','-q:v','2','-update','1',str(jpeg)],cancel)
+            # Verify the extracted app identifies a dropped still image rather than
+            # presenting it as a video; the GUI uses the same plan as processing.
+            root=TkinterDnD.Tk()
+            ui=None
+            try:
+                ui=App(root)
+                ui.mode.set('Split')
+                ui.set_file(jpeg,source='drop')
+                deadline=time.monotonic()+15
+                while ui.info is None and time.monotonic()<deadline:
+                    root.update()
+                    time.sleep(.05)
+                assert ui.info is not None, ui.status.get()
+                assert 'JPEG image' in ui.details.get()
+                assert ui.mode.get()=='Smart'
+                assert ui.split_button.instate(['disabled'])
+                assert ui.start.cget('text')=='Save unchanged copy'
+                ui.set_file(src)
+                deadline=time.monotonic()+15
+                while ui.info is None and time.monotonic()<deadline:
+                    root.update()
+                    time.sleep(.05)
+                assert ui.info is not None, ui.status.get()
+                assert 'Video' in ui.details.get()
+                assert not ui.split_button.instate(['disabled'])
+            finally:
+                if ui is not None: ui.inspect_cancel.set()
+                root.destroy()
             unchanged=process(jpeg,base/'out',19.5,'Smart',cancel)
             assert len(unchanged)==1 and unchanged[0].read_bytes()==jpeg.read_bytes()
             large=base/'large photo.jpg'
@@ -44,7 +68,7 @@ def self_test(report: Path):
             assert large.stat().st_size>100000
             assert len(optimized)==1 and 0<optimized[0].stat().st_size<=100000
             assert probe(optimized[0],cancel).image=='jpeg'
-            result.update(passed=True,single_bytes=one[0].stat().st_size,split_bytes=[p.stat().st_size for p in many],audio_bytes=audio_one[0].stat().st_size,audio_split_bytes=[p.stat().st_size for p in audio_many],jpeg_unchanged=True,jpeg_bytes=optimized[0].stat().st_size,ffmpeg=tool('ffmpeg'),ffprobe=tool('ffprobe'))
+            result.update(passed=True,single_bytes=one[0].stat().st_size,split_bytes=[p.stat().st_size for p in many],audio_bytes=audio_one[0].stat().st_size,audio_split_bytes=[p.stat().st_size for p in audio_many],jpeg_unchanged=True,selection_preview=True,jpeg_bytes=optimized[0].stat().st_size,ffmpeg=tool('ffmpeg'),ffprobe=tool('ffprobe'))
     except BaseException:
         result['error']=traceback.format_exc()
     report.write_text(json.dumps(result,indent=2),encoding='utf-8')

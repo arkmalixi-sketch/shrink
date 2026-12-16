@@ -11,7 +11,9 @@ Local-first desktop image, audio and video compression and splitting for Discord
 - Two-pass H.264/AAC MP4 encoding with adaptive resolution and retry on size overflow. Each output is probed and measured before success. Processing failures and cancellations remove the job's incomplete outputs. Original files are not changed.
 - Static JPEG and PNG images are optimized to the selected size; images that already fit are copied byte-for-byte in Smart or Compress mode. Images are never sent to the video encoder. PNG optimization can reduce dimensions while retaining transparency.
 - Audio-only files (WAV, MP3, FLAC, M4A, etc.) export as AAC-LC M4A listening copies with automatic splitting and the same size verification. Originals stay untouched.
+- Detected media type, file size, dimensions and duration before processing; Smart previews the actual number of planned clips or an unchanged copy.
 - Output folder picker, cancel control, background encoding, and a result summary.
+- On macOS, if Photos supplies a JPEG instead of a video during drag-and-drop, export the actual video to Finder first. Shrink cannot recover a video from a JPEG-only drop.
 
 ## Run from source (developers)
 

@@ -1,6 +1,7 @@
 """Build a portable package using locally supplied, redistributable FFmpeg binaries."""
 import argparse, os, platform, shutil, subprocess, sys, tempfile
 from pathlib import Path
+from runtime_inventory import write_inventory
 ROOT=Path(__file__).resolve().parent
 
 def main():
@@ -24,6 +25,7 @@ def main():
         bundle=dist/('Shrink.app' if sys.platform=='darwin' else 'Shrink')
         stage=temp/'package'; stage.mkdir(); shutil.copytree(bundle,stage/bundle.name,symlinks=True)
         shutil.copytree(notices,stage/'Third-party-notices'); shutil.copy2(ROOT/'LICENSE',stage/'LICENSE.txt'); shutil.copy2(ROOT/'PORTABLE-README.txt',stage/'README.txt')
+        write_inventory(stage, stage/bundle.name)
         out=ROOT/'release'; out.mkdir(exist_ok=True); name=f'Shrink-{platform.system()}-{platform.machine()}'
         if sys.platform=='darwin':
             # ditto preserves macOS app-bundle symlinks and executable permissions.

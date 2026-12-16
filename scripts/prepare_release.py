@@ -6,6 +6,8 @@ import os
 import re
 import shutil
 import subprocess
+import struct
+import stat
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -23,19 +25,34 @@ def check_package(archive: Path, report: Path, platform: str) -> None:
     result = json.loads(report.read_text(encoding="utf-8-sig"))
     if result.get("passed") is not True:
         raise ValueError(f"{name}: packaged app self-test did not pass")
-    clips = result.get("split_bytes", [])
-    if not (0 < result.get("single_bytes", 0) <= 350000 and len(clips) > 1
-            and all(0 < n <= 200000 for n in clips)):
-        raise ValueError(f"{name}: incorrect size verification")
+    def fits(value, limit):
+        return type(value) is int and 0 < value <= limit
+
+    def split_fits(values, limit):
+        return isinstance(values, list) and len(values) > 1 and all(
+            fits(n, limit) for n in values)
+
+    if not (fits(result.get("single_bytes"), 350000)
+            and split_fits(result.get("split_bytes"), 200000)
+            and fits(result.get("audio_bytes"), 200000)
+            and split_fits(result.get("audio_split_bytes"), 100000)
+            and fits(result.get("jpeg_bytes"), 100000)
+            and result.get("jpeg_unchanged") is True
+            and result.get("selection_preview") is True
+            and result.get("processing_controls_locked") is True):
+        raise ValueError(f"{name}: incomplete or incorrect media/UI verification")
     with ZipFile(archive) as z:
         names = set(z.namelist())
+        if len(names) != len(z.infolist()):
+            raise ValueError(f"{name}: duplicate ZIP entries")
         missing = []
         for required in (entry, "LICENSE.txt", "README.txt",
                          "Third-party-notices/x264-COPYING",
                          "Third-party-notices/build_media.sh",
                          "Third-party-notices/ffmpeg-license.txt",
                          "Third-party-notices/ffmpeg-version.txt",
-                         "Third-party-notices/runtime-dependencies.txt"):
+                         "Third-party-notices/runtime-dependencies.txt",
+                         "Third-party-notices/runtime-inventory.json"):
             if required not in names:
                 missing.append(required)
         for tool in ("ffmpeg", "ffprobe"):
@@ -49,6 +66,52 @@ def check_package(archive: Path, report: Path, platform: str) -> None:
         bad = z.testzip()
         if bad:
             raise ValueError(f"{name}: corrupt ZIP member {bad}")
+        executable = z.read(entry)
+        if platform == "windows-x64":
+            if len(executable) < 64 or executable[:2] != b"MZ":
+                raise ValueError(f"{name}: invalid PE header")
+            offset = struct.unpack_from("<I", executable, 0x3c)[0]
+            if executable[offset:offset + 6] != b"PE\0\0\x64\x86":
+                raise ValueError(f"{name}: expected an AMD64 executable")
+        else:
+            header = bytes.fromhex("cffaedfe0c000001" if platform == "macos-arm64"
+                                   else "cffaedfe07000001")
+            if executable[:8] != header or not (z.getinfo(entry).external_attr >> 16) & 0o111:
+                raise ValueError(f"{name}: incorrect Mach-O architecture or permissions")
+        manifest = json.loads(z.read("Third-party-notices/runtime-inventory.json"))
+        if manifest.get("schema") != 1 or manifest.get("review_required") is not True:
+            raise ValueError(f"{name}: invalid runtime inventory")
+        bundle_prefix = entry.split("/", 1)[0] + "/"
+        files = manifest.get("bundle_files", [])
+        notices = manifest.get("collected_notices", [])
+        if not files or not notices or entry not in {f["path"] for f in files}:
+            raise ValueError(f"{name}: incomplete runtime inventory")
+        archived_files = {i.filename for i in z.infolist()
+                          if i.filename.startswith(bundle_prefix) and not i.is_dir()
+                          and not stat.S_ISLNK(i.external_attr >> 16)}
+        if archived_files != {f["path"] for f in files}:
+            raise ValueError(f"{name}: runtime inventory does not cover the complete bundle")
+        for records, prefix in ((files, bundle_prefix),
+                                (notices, "Third-party-notices/runtime/")):
+            seen = set()
+            for item in records:
+                path = item["path"]
+                if path in seen or not path.startswith(prefix) or path not in names:
+                    raise ValueError(f"{name}: invalid inventory entry {path}")
+                seen.add(path)
+                info = z.getinfo(path)
+                if info.is_dir() or ("bytes" in item and item["bytes"] != info.file_size):
+                    raise ValueError(f"{name}: wrong inventory size for {path}")
+                with z.open(info) as f:
+                    actual = hashlib.file_digest(f, "sha256").hexdigest()
+                if actual != item["sha256"]:
+                    raise ValueError(f"{name}: wrong inventory hash for {path}")
+        # This workflow creates only a private draft. Missing notices still need
+        # resolution by a human before publication, not an automated assertion.
+        if manifest.get("missing_build_notices"):
+            print(f"{name}: review missing build notices: "
+                  + ", ".join(manifest["missing_build_notices"]))
+
 
 def sha256(path: Path) -> str:
     with path.open("rb") as f:
@@ -106,7 +169,8 @@ Do not disable operating-system security features.
 
 Build: https://github.com/{repo}/actions/runs/{run_id}
 Source commit: {commit}
-SHA-256 checksums and media-engine corresponding sources are included.
+SHA-256 checksums, runtime file inventory and media-engine corresponding sources are included.
+Review each runtime inventory for unresolved license notices before publication.
 
 **Maintainer:** reviewed and tested packages only; publish this draft manually
 after completing the release checklist.

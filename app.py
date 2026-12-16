@@ -35,11 +35,12 @@ class App:
             self.drop.drop_target_register(DND_FILES); self.drop.dnd_bind('<<Drop>>',self.dropped)
         else: label('Drag & drop unavailable in this developer environment; use Browse.',color=MUTED,parent=self.drop).pack(anchor='w')
         label('Maximum output size (MB, decimal)',color=MUTED).pack(anchor='w',pady=(16,4))
-        row=tk.Frame(outer,bg=BG); row.pack(fill='x'); self.entry=ttk.Entry(row,textvariable=self.target,width=12); self.entry.pack(side='left'); ttk.Button(row,text='Discord Free · 19.5 MB',command=lambda:self.target.set('19.5'),style='Shrink.TButton').pack(side='left',padx=10)
+        row=tk.Frame(outer,bg=BG); row.pack(fill='x'); self.entry=ttk.Entry(row,textvariable=self.target,width=12); self.entry.pack(side='left'); self.preset=ttk.Button(row,text='Discord Free · 19.5 MB',command=lambda:self.target.set('19.5'),style='Shrink.TButton'); self.preset.pack(side='left',padx=10)
         label('Processing mode',color=MUTED).pack(anchor='w',pady=(16,4)); modes=tk.Frame(outer,bg=BG); modes.pack(fill='x')
+        self.mode_buttons=[]
         for m in ('Smart','Compress','Split'):
             radio=ttk.Radiobutton(modes,text=m,variable=self.mode,value=m,style='Shrink.TRadiobutton')
-            radio.pack(side='left',padx=(0,18))
+            radio.pack(side='left',padx=(0,18)); self.mode_buttons.append(radio)
             if m=='Split': self.split_button=radio
         label(var=self.plan_text,color=MUTED).pack(anchor='w',pady=(4,0))
         self.folder=ttk.Button(outer,text='Choose output folder',command=self.pick_folder,style='Shrink.TButton'); self.folder.pack(anchor='w',pady=(14,4)); label(var=self.folderlabel,color=MUTED).pack(anchor='w')
@@ -98,13 +99,21 @@ class App:
         if self.busy: return
         p=filedialog.askdirectory();
         if p: self.dest=Path(p); self.folderlabel.set(str(self.dest))
+    def set_settings_locked(self, locked):
+        # Do not let the displayed settings diverge from the active job.
+        state='disabled' if locked else 'normal'
+        for widget in (self.browse,self.entry,self.preset,self.folder,*self.mode_buttons):
+            widget.configure(state=state)
+        if not locked and self.info and self.info.image:
+            self.split_button.configure(state='disabled')
+        self.stop.configure(state='normal' if locked else 'disabled')
     def start_job(self):
         if self.busy: return
         if not self.file or not self.info: return
         try:
             target=float(self.target.get()); plan_media(self.info,target,self.mode.get())
         except (ValueError,ProcessingError): self.refresh_plan(); return
-        self.busy=True; self.cancel.clear(); self.results.set(''); self.openbtn.config(state='disabled'); self.start.config(state='disabled'); self.stop.config(state='normal'); self.bar.start(12)
+        self.busy=True; self.cancel.clear(); self.results.set(''); self.openbtn.config(state='disabled'); self.start.config(state='disabled'); self.set_settings_locked(True); self.status.set('Starting processing…'); self.bar.start(12)
         source=self.file; dest=self.dest or source.parent; mode=self.mode.get()
         def work():
             try:
@@ -133,7 +142,7 @@ class App:
                     self.details.set('File not supported'); self.plan_text.set('Choose another file.')
                     self.status.set('Could not open this file'); self.results.set(message[:500]); continue
                 if kind=='status': self.status.set(value); continue
-                self.busy=False; self.bar.stop(); self.stop.config(state='disabled'); self.refresh_plan()
+                self.busy=False; self.bar.stop(); self.set_settings_locked(False); self.refresh_plan()
                 if kind=='done':
                     outputs,before=value
                     self.last=outputs[0].parent

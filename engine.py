@@ -1,4 +1,4 @@
-"""Offline media compression; only verified MP4 and M4A outputs are published."""
+"""Offline media compression; only verified, size-limited media outputs are published."""
 from __future__ import annotations
 import json, math, os, shutil, subprocess, sys, tempfile, threading
 from dataclasses import dataclass
@@ -18,6 +18,10 @@ class Media:
     audio: bool
     video: bool = True
     channels: int = 0
+    image: str = ""
+    width: int = 0
+    height: int = 0
+    compatible_copy: bool = False
 
 
 def tool(name: str) -> str:
@@ -53,17 +57,46 @@ def run(args: list[str], cancel: threading.Event) -> str:
 
 
 def probe(path: Path, cancel: threading.Event) -> Media:
-    raw = run([tool('ffprobe'), '-v', 'error', '-show_format', '-show_streams', '-of', 'json', str(path)], cancel)
+    try:
+        raw = run([tool('ffprobe'), '-v', 'error', '-show_format', '-show_streams', '-of', 'json', str(path)], cancel)
+    except Cancelled:
+        raise
+    except ProcessingError as e:
+        raise ProcessingError('Could not read this file. Choose a valid JPEG, PNG, audio or video file.') from e
     try:
         data = json.loads(raw); fmt = data['format']; streams = data['streams']
-        duration = float(fmt['duration']); size = path.stat().st_size
-        video = any(s['codec_type'] == 'video' and not s.get('disposition', {}).get('attached_pic', 0) for s in streams)
-        audio = next((s for s in streams if s['codec_type'] == 'audio'), None)
+        size = path.stat().st_size
+        formats = set(fmt.get('format_name', '').split(','))
+        video = next((v for v in streams if v['codec_type'] == 'video'
+                      and not v.get('disposition', {}).get('attached_pic', 0)), None)
+        audio = next((a for a in streams if a['codec_type'] == 'audio'), None)
+        codec = video.get('codec_name', '') if video else ''
+        suffix = path.suffix.lower()
+        # Static images must never fall into the two-pass video encoder.
+        image_formats = {'image2', 'image2pipe', 'jpeg_pipe', 'png_pipe'}
+        if video and not audio and formats & image_formats and codec in {'mjpeg', 'png'}:
+            width, height = int(video['width']), int(video['height'])
+            if min(width, height) < 1:
+                raise ValueError('Invalid image dimensions')
+            image = 'jpeg' if codec == 'mjpeg' else 'png'
+            # Only matching extensions can be copied unchanged; otherwise re-encode with a correct extension.
+            copy = suffix in (('.jpg', '.jpeg') if image == 'jpeg' else ('.png',))
+            return Media(0, size, 0, False, False, 0, image, width, height, copy)
+        if formats & {'gif', 'apng', 'webp_pipe', 'image2', 'image2pipe'} or any(f.endswith('_pipe') for f in formats):
+            raise ProcessingError('Unsupported image format. Use a static JPEG or PNG; animated images are not supported.')
+        duration = float(fmt['duration'])
         if not math.isfinite(duration) or duration <= 0 or not (video or audio):
             raise ValueError('No playable media stream')
+        mp4 = 'mp4' in formats
+        all_aac = all(x.get('codec_name') == 'aac' for x in streams if x['codec_type'] == 'audio')
+        copy = (bool(video) and suffix == '.mp4' and mp4 and codec == 'h264' and video.get('pix_fmt') == 'yuv420p' and all_aac
+                or not video and bool(audio) and suffix == '.m4a' and mp4 and all_aac
+                or not video and bool(audio) and suffix == '.mp3' and 'mp3' in formats)
         return Media(duration, size, int(size * 8 / duration), audio is not None,
-                     video, int(audio.get('channels', 0)) if audio else 0)
-    except (KeyError, ValueError, TypeError) as e: raise ProcessingError('Could not determine audio or video duration or streams.') from e
+                     bool(video), int(audio.get('channels', 0)) if audio else 0,
+                     compatible_copy=bool(copy))
+    except (KeyError, ValueError, TypeError) as e:
+        raise ProcessingError('Could not recognize a supported audio, video, JPEG or PNG file.') from e
 
 
 def video_budget(limit: int, duration: float, audio: bool, factor: float=.92) -> tuple[int,int]:
@@ -134,20 +167,86 @@ def encode_audio(source: Path, target: Path, start: float, duration: float,
     raise ProcessingError('Could not fit this audio under the target. Choose Split or a larger limit.')
 
 
+def validate_image(path: Path, cancel: threading.Event) -> None:
+    run([tool('ffmpeg'), '-hide_banner', '-loglevel', 'error', '-xerror',
+         '-nostdin', '-i', str(path), '-map', '0:v:0', '-frames:v', '1',
+         '-f', 'null', os.devnull], cancel)
+
+
+def copy_ready(source: Path, target: Path, limit: int, cancel: threading.Event) -> None:
+    # Chunked copying allows cancellation and retains exact source bytes.
+    with source.open('rb') as inp, target.open('xb') as out:
+        while True:
+            if cancel.is_set():
+                raise Cancelled('Cancelled.')
+            block = inp.read(1024 * 1024)
+            if not block:
+                break
+            out.write(block)
+            if out.tell() > limit:
+                raise ProcessingError('Source changed or exceeded the target while copying.')
+    if not 0 < target.stat().st_size <= limit:
+        raise ProcessingError('Output size verification failed.')
+    if cancel.is_set():
+        raise Cancelled('Cancelled.')
+
+
+def encode_image(source: Path, target: Path, limit: int, info: Media,
+                 cancel: threading.Event, report: Callable[[str], None]) -> None:
+    validate_image(source, cancel)
+    ff = tool('ffmpeg')
+    long_edge = max(info.width, info.height)
+    for attempt in range(12):
+        if cancel.is_set():
+            raise Cancelled('Cancelled.')
+        report(f'Optimizing image (attempt {attempt + 1})')
+        # Preserve aspect ratio. For JPEG try reduced quality before reducing dimensions.
+        step = attempt // 4 if info.image == 'jpeg' else attempt
+        edge = max(1, int(long_edge * (.70 ** step)))
+        vf = f"scale=w='min({edge},iw)':h='min({edge},ih)':force_original_aspect_ratio=decrease"
+        settings = (['-c:v', 'mjpeg', '-q:v', str((3, 7, 12, 20)[attempt % 4])]
+                    if info.image == 'jpeg' else ['-c:v', 'png', '-compression_level', '9', '-pred', 'mixed'])
+        run([ff, '-hide_banner', '-loglevel', 'error', '-xerror', '-nostdin', '-y',
+             '-i', str(source), '-map', '0:v:0', '-frames:v', '1', '-map_metadata', '-1',
+             '-an', '-sn', '-dn', '-vf', vf, *settings, '-update', '1', str(target)], cancel)
+        if 0 < target.stat().st_size <= limit:
+            result = probe(target, cancel)
+            if result.image != info.image:
+                raise ProcessingError('Image output format verification failed.')
+            validate_image(target, cancel)
+            return
+        target.unlink(missing_ok=True)
+    raise ProcessingError('Could not fit this image under the target. Choose a larger size.')
+
+
 def process(source: Path, output: Path, target_mb: float=DEFAULT_MB, mode: str='Smart',
             cancel: threading.Event | None=None, report: Callable[[str],None]=lambda _:None) -> list[Path]:
     cancel = cancel or threading.Event()
     source = source.resolve(); output = output.resolve()
-    if not source.is_file(): raise ProcessingError('Choose an audio or video file.')
+    if not source.is_file(): raise ProcessingError('Choose an audio, video, JPEG or PNG file.')
     if not math.isfinite(target_mb) or not .1 <= target_mb <= 1000: raise ProcessingError('Enter a target between 0.1 and 1000 MB.')
     if mode not in ('Smart','Compress','Split'): raise ProcessingError('Unknown mode.')
     limit = int(target_mb*1_000_000)
     report('Analyzing media…'); info = probe(source,cancel)
+    if info.image and mode == 'Split':
+        raise ProcessingError('Images cannot be split into playable clips. Choose Smart or Compress.')
     output.mkdir(parents=True,exist_ok=True)
     # Each job gets its own unique directory; no original or prior output is overwritten.
     folder = Path(tempfile.mkdtemp(prefix='Shrink-',dir=output))
     results=[]
     try:
+        if info.compatible_copy and info.size <= limit and (mode == 'Smart' or info.image):
+            if info.image:
+                validate_image(source, cancel)
+            report('Already within limit · Copying unchanged')
+            dest = folder / f'{source.stem}_ready{source.suffix.lower()}'
+            copy_ready(source, dest, limit, cancel)
+            return [dest]
+        if info.image:
+            extension = '.jpg' if info.image == 'jpeg' else '.png'
+            dest = folder / f'{source.stem}_shrink{extension}'
+            encode_image(source, dest, limit, info, cancel, report)
+            return [dest]
         if info.video:
             single_rate, _ = video_budget(limit, info.duration, info.audio)
             minimum = 550_000

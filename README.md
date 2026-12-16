@@ -25,6 +25,10 @@ python -m unittest discover -s tests -v
 
 The [Portable development builds](https://github.com/arkmalixi-sketch/shrink/actions/workflows/portable.yml) workflow builds Windows x64, macOS Apple Silicon and macOS Intel packages. It builds FFmpeg and x264 from pinned source, retains source archives and build notices, packages the Python/Tk runtime and verifies the extracted application with its bundled media tools and a synthetic clip. Successful jobs upload temporary ZIP artifacts (GitHub login may be required). These are development builds, not a public release. Real clean-machine and signing checks plus a license review remain required before publishing Releases.
 
+## Preparing a public preview
+
+After a successful portable build, follow the [release checklist](RELEASE-CHECKLIST.md) and run **Prepare preview release draft** from Actions with the build run ID and an unused preview tag. It verifies the packaged test reports, checks all three ZIPs for required files, generates SHA-256 checksums, and attaches the results to a draft release targeting the tested commit. Publishing is deliberately manual after the license and clean-machine checks.
+
 ## Portable release packages (maintainers)
 
 Build separately on Windows x64, macOS Apple Silicon and macOS Intel. Python and the build dependencies are developer-only; the resulting app bundle includes the runtime. Use standalone FFmpeg and FFprobe executables built for that platform, with all required codecs, and test them on a clean system. Do not ship a dynamically linked build unless its required non-system libraries are correctly packaged too.

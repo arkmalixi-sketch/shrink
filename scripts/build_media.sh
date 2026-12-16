@@ -41,13 +41,15 @@ cp "$root/scripts/build_media.sh" "$notices/build_media.sh"
 ) 2>&1 | tee "$notices/x264-build.log"
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
 export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig"
-extra=()
+# Keep the array nonempty: macOS ships Bash 3.2, where an empty array
+# expansion under set -u can fail with "unbound variable".
+ffargs=(--prefix="$prefix" --disable-autodetect --enable-gpl --enable-libx264 --enable-static --disable-shared --disable-doc --disable-ffplay --pkg-config-flags=--static)
 if [[ -n "${MSYSTEM:-}" ]]; then
-  extra+=(--extra-ldflags=-static)
+  ffargs+=(--extra-ldflags=-static)
 fi
 (
   cd "ffmpeg-$ffver"
-  ./configure --prefix="$prefix" --disable-autodetect --enable-gpl --enable-libx264 --enable-static --disable-shared --disable-doc --disable-ffplay --pkg-config-flags=--static "${extra[@]}"
+  ./configure "${ffargs[@]}"
   make -j"$jobs"
   make install
   cp ffbuild/config.mak "$notices/ffmpeg-config.mak"

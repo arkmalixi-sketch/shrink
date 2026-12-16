@@ -56,7 +56,15 @@ jobs:
       - if: runner.os == 'macOS' && steps.media-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
-          brew install nasm pkgconf gnupg
+          # Hosted Intel runners already have pkg-config and gpg. Do not
+          # trigger a full Homebrew upgrade/source build of existing tools.
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          if ! command -v nasm >/dev/null 2>&1; then brew install nasm; fi
+          if ! command -v pkg-config >/dev/null 2>&1; then brew install pkgconf; fi
+          if ! command -v gpg >/dev/null 2>&1; then brew install gnupg; fi
+          nasm --version
+          pkg-config --version
+          gpg --version
           bash scripts/build_media.sh
       - name: Install developer-only packaging dependencies
         run: python -m pip install -r requirements-build.txt

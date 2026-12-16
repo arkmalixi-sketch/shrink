@@ -23,7 +23,28 @@ def self_test(report: Path):
             assert all(0<p.stat().st_size<=200000 for p in many)
             assert abs(sum(probe(p,cancel).duration for p in many)-6)<.5
             assert before==src.read_bytes()
-            result.update(passed=True,single_bytes=one[0].stat().st_size,split_bytes=[p.stat().st_size for p in many],ffmpeg=tool('ffmpeg'),ffprobe=tool('ffprobe'))
+            wav=base/'audio input.wav'
+            run([tool('ffmpeg'),'-v','error','-f','lavfi','-i','sine=frequency=440:sample_rate=48000','-t','12','-c:a','pcm_s16le',str(wav)],cancel)
+            before_audio=wav.read_bytes()
+            audio_one=process(wav,base/'out',.2,'Compress',cancel)
+            audio_many=process(wav,base/'out',.1,'Smart',cancel)
+            assert len(audio_one)==1 and len(audio_many)>1
+            assert all(p.suffix=='.m4a' and 0<p.stat().st_size<=200000 for p in audio_one)
+            assert all(p.suffix=='.m4a' and 0<p.stat().st_size<=100000 for p in audio_many)
+            assert all(probe(p,cancel).audio and not probe(p,cancel).video for p in audio_one+audio_many)
+            assert abs(sum(probe(p,cancel).duration for p in audio_many)-12)<.4
+            assert before_audio==wav.read_bytes()
+            jpeg=base/'still image.jpeg'
+            run([tool('ffmpeg'),'-v','error','-f','lavfi','-i','testsrc2=size=640x480','-frames:v','1','-q:v','2','-update','1',str(jpeg)],cancel)
+            unchanged=process(jpeg,base/'out',19.5,'Smart',cancel)
+            assert len(unchanged)==1 and unchanged[0].read_bytes()==jpeg.read_bytes()
+            large=base/'large photo.jpg'
+            run([tool('ffmpeg'),'-v','error','-f','lavfi','-i','testsrc2=size=1920x1080','-vf','noise=alls=40:allf=t','-frames:v','1','-q:v','1','-update','1',str(large)],cancel)
+            optimized=process(large,base/'out',.1,'Compress',cancel)
+            assert large.stat().st_size>100000
+            assert len(optimized)==1 and 0<optimized[0].stat().st_size<=100000
+            assert probe(optimized[0],cancel).image=='jpeg'
+            result.update(passed=True,single_bytes=one[0].stat().st_size,split_bytes=[p.stat().st_size for p in many],audio_bytes=audio_one[0].stat().st_size,audio_split_bytes=[p.stat().st_size for p in audio_many],jpeg_unchanged=True,jpeg_bytes=optimized[0].stat().st_size,ffmpeg=tool('ffmpeg'),ffprobe=tool('ffprobe'))
     except BaseException:
         result['error']=traceback.format_exc()
     report.write_text(json.dumps(result,indent=2),encoding='utf-8')

@@ -2,13 +2,15 @@
 
 **Small files. Big moments.**
 
-Local-first desktop video compression and splitting for Discord and other size-limited services. Development preview v0.2.0-dev. No network calls, accounts, uploads, or background services.
+Local-first desktop image, audio and video compression and splitting for Discord and other size-limited services. Development preview v0.2.0-dev. No network calls, accounts, uploads, or background services.
 
 ## Features
-- Browse or drag in a video (drag-and-drop requires tkinterdnd2).
+- Browse or drag in a JPEG, PNG, audio or video file (drag-and-drop requires tkinterdnd2).
 - Discord Free preset: 19.5 decimal MB, below its documented 20 MB maximum as of December 2026. [Discord file attachment FAQ](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ). Custom targets from 0.1 to 1000 MB.
-- Smart chooses between single-file compression and splitting using a bitrate heuristic; Compress always attempts a single file; Split encodes independent, sequential clips as needed.
+- Smart keeps compatible inputs that already fit or chooses compression/splitting based on size and bitrate; Compress produces one output; Split encodes independent, sequential audio/video clips. Images cannot be split.
 - Two-pass H.264/AAC MP4 encoding with adaptive resolution and retry on size overflow. Each output is probed and measured before success. Processing failures and cancellations remove the job's incomplete outputs. Original files are not changed.
+- Static JPEG and PNG images are optimized to the selected size; images that already fit are copied byte-for-byte in Smart or Compress mode. Images are never sent to the video encoder. PNG optimization can reduce dimensions while retaining transparency.
+- Audio-only files (WAV, MP3, FLAC, M4A, etc.) export as AAC-LC M4A listening copies with automatic splitting and the same size verification. Originals stay untouched.
 - Output folder picker, cancel control, background encoding, and a result summary.
 
 ## Run from source (developers)
@@ -29,7 +31,7 @@ The [Portable development builds](https://github.com/arkmalixi-sketch/shrink/act
 
 After a successful portable build, follow the [release checklist](RELEASE-CHECKLIST.md) and run **Prepare preview release draft** from Actions with the build run ID and an unused preview tag. It verifies the packaged test reports, checks all three ZIPs for required files, generates SHA-256 checksums, and attaches the results to a draft release targeting the tested commit. Publishing is deliberately manual after the license and clean-machine checks.
 
-The source regression suite uses locally generated media and covers the 19.5 MB target with an oversized recording, portrait and silent inputs, Unicode filenames, automatic splitting with audio and duration checks, cancellation cleanup, and invalid input. Run it with the unittest command above.
+The source regression suite uses locally generated media and covers the 19.5 MB target with an oversized recording, portrait and silent inputs, Unicode filenames, automatic splitting with audio and duration checks, cancellation cleanup, invalid input, WAV conversion, JPEG byte-for-byte copying and compression, PNG transparency, and animated-image rejection. Run it with the unittest command above.
 
 ## Portable release packages (maintainers)
 
@@ -44,9 +46,9 @@ This produces a ZIP in `release/`. Windows users extract the ZIP and run Shrink.
 No FFmpeg binaries are included in this source repository. The packager must verify that the precise FFmpeg build is redistributable and supply its license notices and corresponding source (including build configuration and relevant third-party sources), making that source available alongside the distributed binaries as required. A build that contains libx264 will generally be GPL-enabled; the MIT license here covers Shrink's own code only. See [FFmpeg legal considerations](https://ffmpeg.org/legal.html). The packaging script checks for a notices folder, not legal compliance. Review the license of every bundled dependency before publishing. Automated packaged-app tests do not replace testing on independently provisioned Windows and macOS devices.
 
 ## Current scope and limitations
-- Video only, first video/audio stream, SDR-oriented conversion; not an archival or lossless tool. Even small input videos are re-encoded. Splitting aims to retain more usable quality but is not lossless. HDR, surround sound, subtitles, multiple tracks and variable-frame-rate edge cases require further testing.
+- First video/audio stream, SDR-oriented video conversion; not an archival or lossless tool. Audio outputs are lossy listening copies; retain the original WAV or other master. Smart copies compatible under-limit inputs unchanged; Compress re-encodes audio/video. Splitting aims to retain more usable quality but is not lossless. HDR, surround sound, subtitles, multiple tracks and variable-frame-rate edge cases require further testing.
 - The size limit is guaranteed only for successful verified outputs. Extremely small targets or very large jobs can fail with a message; originals remain intact.
-- One input per job; no batch queue, hardware acceleration, or other document/image formats yet. Output quality depends on target and duration.
+- One input per job; no batch queue, hardware acceleration, document compression, or animated image support yet. Output quality depends on target and duration.
 - GUI and encoder tests are development checks, not clean-machine portability validation. GitHub Actions runs cross-platform smoke tests; public releases require separately built, licensed, and validated portable bundles.
 
 ## License

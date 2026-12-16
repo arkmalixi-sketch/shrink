@@ -14,15 +14,15 @@ class App:
     def __init__(self, root):
         self.root=root; root.title('Shrink by arky'); root.geometry('620x660'); root.minsize(520,600); root.configure(bg=BG)
         self.file=None; self.dest=None; self.last=None; self.busy=False; self.events=queue.Queue(); self.cancel=threading.Event()
-        self.mode=tk.StringVar(value='Smart'); self.target=tk.StringVar(value=str(DEFAULT_MB)); self.status=tk.StringVar(value='Ready when you are.'); self.filelabel=tk.StringVar(value='Choose a video to get started'); self.folderlabel=tk.StringVar(value='Save beside the original video'); self.results=tk.StringVar(value='')
+        self.mode=tk.StringVar(value='Smart'); self.target=tk.StringVar(value=str(DEFAULT_MB)); self.status=tk.StringVar(value='Ready when you are.'); self.filelabel=tk.StringVar(value='Choose an audio or video file'); self.folderlabel=tk.StringVar(value='Save beside the original file'); self.results=tk.StringVar(value='')
         style=ttk.Style(root); style.theme_use('clam'); style.configure('Shrink.Horizontal.TProgressbar', background=GREEN, troughcolor=PANEL)
         outer=tk.Frame(root,bg=BG,padx=26,pady=22); outer.pack(fill='both',expand=True)
         def label(text=None,var=None,size=11,color=TEXT,parent=outer):
             return tk.Label(parent,text=text,textvariable=var,font=('TkDefaultFont',size),bg=parent['bg'],fg=color,anchor='w',justify='left',wraplength=520)
         label('shrink.',size=30,color=GREEN).pack(anchor='w'); label('Small files. Big moments.',color=MUTED).pack(anchor='w',pady=(0,18))
         self.drop=tk.Frame(outer,bg=PANEL,padx=20,pady=16); self.drop.pack(fill='x')
-        label('DROP A VIDEO HERE',size=13,color=GREEN,parent=self.drop).pack(anchor='w'); label(var=self.filelabel,parent=self.drop).pack(anchor='w',pady=8)
-        self.browse=tk.Button(self.drop,text='Browse video',command=self.pick,bg=GREEN,fg=BG,padx=10,relief='flat'); self.browse.pack(anchor='w')
+        label('DROP AUDIO OR VIDEO HERE',size=13,color=GREEN,parent=self.drop).pack(anchor='w'); label(var=self.filelabel,parent=self.drop).pack(anchor='w',pady=8)
+        self.browse=tk.Button(self.drop,text='Browse file',command=self.pick,bg=GREEN,fg=BG,padx=10,relief='flat'); self.browse.pack(anchor='w')
         if TkinterDnD:
             self.drop.drop_target_register(DND_FILES); self.drop.dnd_bind('<<Drop>>',self.dropped)
         else: label('Drag & drop unavailable in this developer environment; use Browse.',color=MUTED,parent=self.drop).pack(anchor='w')
@@ -46,7 +46,7 @@ class App:
         if paths: self.set_file(Path(paths[0]))
     def pick(self):
         if self.busy: return
-        p=filedialog.askopenfilename(filetypes=[('Video','*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.wmv'),('All files','*')]);
+        p=filedialog.askopenfilename(filetypes=[('Audio and video','*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.wmv *.wav *.mp3 *.m4a *.aac *.flac *.ogg *.opus *.aiff *.aif'),('Video','*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.wmv'),('Audio','*.wav *.mp3 *.m4a *.aac *.flac *.ogg *.opus *.aiff *.aif'),('All files','*')]);
         if p: self.set_file(Path(p))
     def pick_folder(self):
         if self.busy: return
@@ -54,7 +54,7 @@ class App:
         if p: self.dest=Path(p); self.folderlabel.set(str(self.dest))
     def start_job(self):
         if self.busy: return
-        if not self.file: messagebox.showinfo('Shrink','Choose a video first.'); return
+        if not self.file: messagebox.showinfo('Shrink','Choose an audio or video file first.'); return
         try: target=float(self.target.get())
         except ValueError: messagebox.showerror('Shrink','Enter a number in MB.'); return
         self.busy=True; self.cancel.clear(); self.results.set(''); self.openbtn.config(state='disabled'); self.start.config(state='disabled'); self.stop.config(state='normal'); self.bar.start(12)

@@ -23,7 +23,18 @@ def self_test(report: Path):
             assert all(0<p.stat().st_size<=200000 for p in many)
             assert abs(sum(probe(p,cancel).duration for p in many)-6)<.5
             assert before==src.read_bytes()
-            result.update(passed=True,single_bytes=one[0].stat().st_size,split_bytes=[p.stat().st_size for p in many],ffmpeg=tool('ffmpeg'),ffprobe=tool('ffprobe'))
+            wav=base/'audio input.wav'
+            run([tool('ffmpeg'),'-v','error','-f','lavfi','-i','sine=frequency=440:sample_rate=48000','-t','12','-c:a','pcm_s16le',str(wav)],cancel)
+            before_audio=wav.read_bytes()
+            audio_one=process(wav,base/'out',.2,'Compress',cancel)
+            audio_many=process(wav,base/'out',.1,'Smart',cancel)
+            assert len(audio_one)==1 and len(audio_many)>1
+            assert all(p.suffix=='.m4a' and 0<p.stat().st_size<=200000 for p in audio_one)
+            assert all(p.suffix=='.m4a' and 0<p.stat().st_size<=100000 for p in audio_many)
+            assert all(probe(p,cancel).audio and not probe(p,cancel).video for p in audio_one+audio_many)
+            assert abs(sum(probe(p,cancel).duration for p in audio_many)-12)<.4
+            assert before_audio==wav.read_bytes()
+            result.update(passed=True,single_bytes=one[0].stat().st_size,split_bytes=[p.stat().st_size for p in many],audio_bytes=audio_one[0].stat().st_size,audio_split_bytes=[p.stat().st_size for p in audio_many],ffmpeg=tool('ffmpeg'),ffprobe=tool('ffprobe'))
     except BaseException:
         result['error']=traceback.format_exc()
     report.write_text(json.dumps(result,indent=2),encoding='utf-8')

@@ -57,6 +57,23 @@ def self_test(report: Path):
                 assert ui.info is not None, ui.status.get()
                 assert 'Video' in ui.details.get()
                 assert not ui.split_button.instate(['disabled'])
+                # Exercise a real job through the GUI and verify that controls
+                # cannot be edited until it finishes; use a fast unchanged copy.
+                ui.dest=base/'ui-out'
+                ui.start_job()
+                assert ui.busy
+                assert all(w.instate(['disabled']) for w in
+                           (ui.browse,ui.entry,ui.preset,ui.folder,*ui.mode_buttons))
+                assert not ui.stop.instate(['disabled'])
+                deadline=time.monotonic()+15
+                while ui.busy and time.monotonic()<deadline:
+                    root.update()
+                    time.sleep(.05)
+                assert not ui.busy and ui.last is not None, ui.status.get()
+                assert not ui.entry.instate(['disabled'])
+                assert ui.stop.instate(['disabled'])
+                assert not ui.openbtn.instate(['disabled'])
+
             finally:
                 if ui is not None: ui.inspect_cancel.set()
                 root.destroy()
@@ -68,7 +85,7 @@ def self_test(report: Path):
             assert large.stat().st_size>100000
             assert len(optimized)==1 and 0<optimized[0].stat().st_size<=100000
             assert probe(optimized[0],cancel).image=='jpeg'
-            result.update(passed=True,single_bytes=one[0].stat().st_size,split_bytes=[p.stat().st_size for p in many],audio_bytes=audio_one[0].stat().st_size,audio_split_bytes=[p.stat().st_size for p in audio_many],jpeg_unchanged=True,selection_preview=True,jpeg_bytes=optimized[0].stat().st_size,ffmpeg=tool('ffmpeg'),ffprobe=tool('ffprobe'))
+            result.update(passed=True,single_bytes=one[0].stat().st_size,split_bytes=[p.stat().st_size for p in many],audio_bytes=audio_one[0].stat().st_size,audio_split_bytes=[p.stat().st_size for p in audio_many],jpeg_unchanged=True,selection_preview=True,processing_controls_locked=True,jpeg_bytes=optimized[0].stat().st_size,ffmpeg=tool('ffmpeg'),ffprobe=tool('ffprobe'))
     except BaseException:
         result['error']=traceback.format_exc()
     report.write_text(json.dumps(result,indent=2),encoding='utf-8')

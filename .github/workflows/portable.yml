@@ -32,7 +32,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - if: runner.os == 'Windows'
+      - name: Cache exact compiled media engine and source notices
+        id: media-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            .media-build/prefix/bin
+            .media-build/notices
+          key: media-v1-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_media.sh') }}
+      - if: runner.os == 'Windows' && steps.media-cache.outputs.cache-hit != 'true'
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -42,10 +50,10 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-nasm
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && steps.media-cache.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: bash scripts/build_media.sh
-      - if: runner.os == 'macOS'
+      - if: runner.os == 'macOS' && steps.media-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           brew install nasm pkgconf gnupg
